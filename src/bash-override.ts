@@ -3,12 +3,15 @@
  *
  * The built-in `bash` tool is no longer overridden or rendered by this
  * extension; `index.ts` re-nices bash commands through a `tool_call` hook.
- * This module owns the `background_task` and `manage_background_task` tools.
+ * This module owns the `background_task` and `manage_background_task` tools,
+ * including their pi ≥ 1.12 `outputSchema`/`structuredContent` contracts
+ * (codemode scripts receive the structured payload, errors included) and the
+ * tool-named `promptGuidelines` bullets appended to the default system prompt.
  */
 
 import type { ToolDefinition } from "@earendil-works/pi-coding-agent";
 import { Type } from "typebox";
-import type { BgTask, TaskManagerApi } from "./types.ts";
+import type { BgTask, TaskManagerApi, TaskSummary } from "./types.ts";
 import {
 	renderBackgroundTaskCall,
 	renderManageBackgroundTaskCall,
@@ -49,7 +52,102 @@ export interface TaskActionResult {
 	text: string;
 	details?: BgTask;
 	isError?: boolean;
+	/** Machine-readable result matching manageTaskOutputSchema (pi ≥ 1.12). */
+	structured?: ManageTaskStructured;
 }
+
+/** Shape of manage_background_task's `structuredContent` (all-optional so every
+ * outcome — errors included — can carry a payload without schema failures). */
+export interface ManageTaskStructured {
+	ok?: boolean;
+	error?: string;
+	tasks?: TaskSummary[];
+	task?: TaskSummary;
+	logs?: string;
+	killed?: boolean;
+	inputSent?: boolean;
+}
+
+/**
+ * JSON-safe public snapshot of a task (shared by both tools' outputSchema).
+ * Deliberately narrower than BgTask: no `pgid`, no `origin`.
+ */
+export function toTaskSummary(task: BgTask): TaskSummary {
+	const summary: TaskSummary = {
+		id: task.id,
+		command: task.command,
+		status: task.status,
+		pid: task.pid,
+		exitCode: task.exitCode,
+		signal: task.signal,
+		startedAt: task.startedAt,
+		endedAt: task.endedAt,
+		logPath: task.logPath,
+	};
+	if (task.name !== undefined) summary.name = task.name;
+	if (task.cwd !== undefined) summary.cwd = task.cwd;
+	if (task.callerType !== undefined) summary.callerType = task.callerType;
+	if (task.subagentName !== undefined) summary.subagentName = task.subagentName;
+	if (task.bytesWritten !== undefined) summary.bytesWritten = task.bytesWritten;
+	if (task.reason !== undefined) summary.reason = task.reason;
+	return summary;
+}
+
+/** Structured-error payload: always present on isError results (codemode
+ * scripts read structuredContent when it is set, errors included). */
+function structuredError(message: string): ManageTaskStructured {
+	return { ok: false, error: message };
+}
+
+// ─── output schemas (pi ≥ 1.12 outputSchema/structuredContent) ──────────
+
+export const taskSummarySchema = Type.Object(
+	{
+		id: Type.String({ description: 'Task id, e.g. "task-1".' }),
+		command: Type.String({ description: "Original command text (no priority prefix)." }),
+		status: Type.Union(
+			[
+				Type.Literal("running"),
+				Type.Literal("completed"),
+				Type.Literal("failed"),
+				Type.Literal("killed"),
+			],
+			{ description: "Current task state." },
+		),
+		pid: Type.Union([Type.Number(), Type.Null()], { description: "Process id, null before spawn." }),
+		exitCode: Type.Union([Type.Number(), Type.Null()], { description: "Exit code, null until exit or on signal." }),
+		signal: Type.Union([Type.String(), Type.Null()], { description: "Terminating signal name, null on normal exit." }),
+		startedAt: Type.Number({ description: "Epoch ms when the task started." }),
+		endedAt: Type.Union([Type.Number(), Type.Null()], { description: "Epoch ms when the task ended, null while running." }),
+		logPath: Type.String({ description: "Merged stdout+stderr log file path." }),
+		name: Type.Optional(Type.String({ description: "Optional human-readable task name." })),
+		cwd: Type.Optional(Type.String({ description: "Working directory the command was spawned in." })),
+		callerType: Type.Optional(Type.Union([Type.Literal("agent"), Type.Literal("subagent")], { description: "Who started the task." })),
+		subagentName: Type.Optional(Type.String({ description: "Subagent identifier/name when callerType is subagent." })),
+		bytesWritten: Type.Optional(Type.Number({ description: "Cumulative bytes written to the log." })),
+		reason: Type.Optional(Type.String({ description: "Why the task was killed, when killed." })),
+	},
+	{ description: "Snapshot of one background task." },
+);
+
+/** outputSchema for background_task: the spawned task snapshot. */
+export const backgroundTaskOutputSchema = taskSummarySchema;
+
+/** outputSchema for manage_background_task: one permissive object with
+ * all-optional fields, so every per-action shape and every error outcome can
+ * carry structuredContent without schema validation failures. */
+export const manageTaskOutputSchema = Type.Object(
+	{
+		ok: Type.Optional(Type.Boolean({ description: "false when the action failed." })),
+		error: Type.Optional(Type.String({ description: "Failure reason; set together with ok=false." })),
+		tasks: Type.Optional(Type.Array(taskSummarySchema, { description: "All tasks (action=list)." })),
+		task: Type.Optional(taskSummarySchema),
+		logs: Type.Optional(Type.String({ description: "Log output (actions=status/logs)." })),
+		killed: Type.Optional(Type.Boolean({ description: "true when action=kill succeeded." })),
+		inputSent: Type.Optional(Type.Boolean({ description: "true when action=input succeeded." })),
+	},
+	{ description: "Result of one manage_background_task action." },
+);
 
 /** Local "HH:MM:SS" for task lines. */
 function clock(ms: number): string {
@@ -96,19 +194,29 @@ export async function runTaskAction(
 			: undefined;
 	const taskAction = typeof rawAction === "string" ? (rawAction.trim().toLowerCase() as TaskAction) : undefined;
 	if (!taskAction || !VALID_ACTIONS.has(taskAction)) {
-		return { text: "Missing required parameter: action (list, status, logs, kill, input).", isError: true };
+		const text = "Missing required parameter: action (list, status, logs, kill, input).";
+		return { text, isError: true, structured: structuredError(text) };
 	}
 
 	if (taskAction === "list") {
 		const tasks = registry.list();
-		if (tasks.length === 0) return { text: "No background tasks." };
-		return { text: tasks.map(taskLine).join("\n") };
+		if (tasks.length === 0) return { text: "No background tasks.", structured: { ok: true, tasks: [] } };
+		return {
+			text: tasks.map(taskLine).join("\n"),
+			structured: { ok: true, tasks: tasks.map(toTaskSummary) },
+		};
 	}
 
 	const target = !isNilOrEmpty(params.taskId) && typeof params.taskId === "string" ? params.taskId.trim() : undefined;
-	if (!target) return { text: `Missing required parameter: taskId (for "${taskAction}").`, isError: true };
+	if (!target) {
+		const text = `Missing required parameter: taskId (for "${taskAction}").`;
+		return { text, isError: true, structured: structuredError(text) };
+	}
 	const task = registry.get(target);
-	if (!task) return { text: `Unknown task: ${target}.`, isError: true };
+	if (!task) {
+		const text = `Unknown task: ${target}.`;
+		return { text, isError: true, structured: structuredError(text) };
+	}
 
 	if (taskAction === "status" || taskAction === "logs") {
 		let log = await registry.logs(task.id);
@@ -119,14 +227,19 @@ export async function runTaskAction(
 				log = split.slice(-lines).join("\n");
 			}
 		}
+		const structured: ManageTaskStructured = { ok: true, task: toTaskSummary(task), logs: log };
 		if (taskAction === "logs") {
-			return { text: log || "(no log output yet)", details: task };
+			return { text: log || "(no log output yet)", details: task, structured };
 		}
-		return { text: `${taskLine(task)}\n\n${log}`, details: task };
+		return { text: `${taskLine(task)}\n\n${log}`, details: task, structured };
 	}
 	if (taskAction === "kill") {
 		await registry.kill(task.id);
-		return { text: `Killed ${task.id} (${task.command})`, details: task };
+		return {
+			text: `Killed ${task.id} (${task.command})`,
+			details: task,
+			structured: { ok: true, task: toTaskSummary(task), killed: true },
+		};
 	}
 	// taskAction === "input"
 	if (
@@ -135,9 +248,14 @@ export async function runTaskAction(
 		(typeof params.input === "string" &&
 			(params.input.trim().toLowerCase() === "null" || params.input.trim().toLowerCase() === "undefined"))
 	) {
-		return { text: `Missing required parameter: input (for "input").`, isError: true };
+		const text = `Missing required parameter: input (for "input").`;
+		return { text, isError: true, structured: structuredError(text) };
 	}
-	return { text: registry.sendInput(task.id, params.input), details: task };
+	return {
+		text: registry.sendInput(task.id, params.input),
+		details: task,
+		structured: { ok: true, task: toTaskSummary(task), inputSent: true },
+	};
 }
 
 /** §4.3 wording — exact. */
@@ -320,12 +438,15 @@ export function createBackgroundTaskTool(
 		if (timeoutProblem) {
 			return {
 				content: [{ type: "text", text: timeoutProblem }],
+				structuredContent: structuredError(timeoutProblem),
 				isError: true,
 			};
 		}
 		if (isNilOrEmpty(params?.command)) {
+			const text = "Missing required parameter: command.";
 			return {
-				content: [{ type: "text", text: "Missing required parameter: command." }],
+				content: [{ type: "text", text }],
+				structuredContent: structuredError(text),
 				isError: true,
 			};
 		}
@@ -351,6 +472,7 @@ export function createBackgroundTaskTool(
 		return {
 			content: [{ type: "text", text: formatBackgroundToolResult(task) }],
 			details: task,
+			structuredContent: toTaskSummary(task),
 			isError: false,
 		};
 	};
@@ -385,6 +507,10 @@ export function createBackgroundTaskTool(
 		name: toolName,
 		label: "BackgroundTask",
 		promptSnippet: "Run long-running background tasks (dev servers, watchers, builds)",
+		promptGuidelines: [
+			"For long-running commands (dev servers, file watchers, test runners, builds, persistent services), use background_task instead of bash; it returns a task id and log path immediately.",
+			"A background_task completion notification arrives automatically — never poll, sleep-wait, or re-check the task to see whether it finished; use manage_background_task only to inspect logs or stop it.",
+		],
 		description: `Run a shell command as a background task at low CPU/IO priority.
 
 Use this for long-running processes: dev servers, file watchers, test runners, builds, persistent services, or any command that should run asynchronously.
@@ -393,6 +519,7 @@ Returns immediately with a task ID (e.g. task-1) and a log file path.
 DO NOT poll for completion or use sleep to wait; the system automatically notifies you when the task finishes.
 To check status, view logs, or terminate a task, use \`manage_background_task\`.`,
 		parameters: backgroundTaskParams,
+		outputSchema: backgroundTaskOutputSchema,
 		prepareArguments: (args: unknown) => normalizeBackgroundTaskArgs(args) as unknown,
 		renderCall,
 		renderResult,
@@ -456,8 +583,10 @@ export function createManageBackgroundTaskTool(
 				: undefined;
 		const action = typeof rawAction === "string" ? rawAction.trim().toLowerCase() : undefined;
 		if (!action || !VALID_ACTIONS.has(action as TaskAction)) {
+			const text = "Missing required parameter: action (list, status, logs, kill, input).";
 			return {
-				content: [{ type: "text", text: "Missing required parameter: action (list, status, logs, kill, input)." }],
+				content: [{ type: "text", text }],
+				structuredContent: structuredError(text),
 				isError: true,
 			};
 		}
@@ -466,16 +595,29 @@ export function createManageBackgroundTaskTool(
 		const input = isNilOrEmpty(params.input) ? undefined : typeof params.input === "string" ? params.input : String(params.input);
 		const lines = parseOptionalNumber(params.lines);
 
-		const outcome = await runTaskAction(deps.registry, {
-			action: action as TaskAction,
-			taskId,
-			input,
-			lines,
-		});
+		let outcome: TaskActionResult;
+		try {
+			outcome = await runTaskAction(deps.registry, {
+				action: action as TaskAction,
+				taskId,
+				input,
+				lines,
+			});
+		} catch (error) {
+			// Registry throws (kill of a finished task, stdin unavailable) become
+			// returned error results so details/structuredContent survive.
+			const text = error instanceof Error ? error.message : String(error);
+			return {
+				content: [{ type: "text", text }],
+				structuredContent: structuredError(text),
+				isError: true,
+			};
+		}
 
 		return {
 			content: [{ type: "text", text: outcome.text }],
 			details: outcome.details,
+			structuredContent: outcome.structured,
 			isError: outcome.isError === true,
 		};
 	};
@@ -510,6 +652,9 @@ export function createManageBackgroundTaskTool(
 		name: toolName,
 		label: toolName,
 		promptSnippet: "Manage background tasks (list, status, logs, kill, input)",
+		promptGuidelines: [
+			"Inspect, stop, or send stdin input to background work only through manage_background_task (list/status/logs/kill/input); do not read background task log files with read.",
+		],
 		description: `Manage background tasks: list running tasks, inspect status/logs, stop tasks, or send input to stdin.
 
 Actions:
@@ -519,6 +664,7 @@ Actions:
 - kill: Terminate a background task (requires taskId).
 - input: Send text to the task's stdin (requires taskId and input).`,
 		parameters: manageBackgroundTaskParams,
+		outputSchema: manageTaskOutputSchema,
 		prepareArguments: (args: unknown) => normalizeManageBackgroundTaskArgs(args) as unknown,
 		renderCall,
 		renderResult,

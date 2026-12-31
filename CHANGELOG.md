@@ -7,6 +7,18 @@ against `@earendil-works/pi-coding-agent` 1.12.0 / `@earendil-works/pi-tui`
 1.12.0 (typecheck, unit tests, RPC smoke). See
 [`docs/PI-1.12-MIGRATION-ANALYSIS.md`](docs/PI-1.12-MIGRATION-ANALYSIS.md).
 
+### Added
+
+- Structured tool output (pi ≥ 1.12 `outputSchema`/`structuredContent`):
+  `background_task` returns a task snapshot and `manage_background_task`
+  returns per-action payloads (`tasks`/`task`/`logs`/`killed`/`inputSent`, or
+  `ok: false` + `error` on failures); codemode scripts receive the structured
+  payload instead of parsing text. Snapshots deliberately exclude internal
+  fields (`pgid`, `origin`). Registry throws (e.g. killing a finished task)
+  are returned as error results so structured content survives.
+- Tool-named `promptGuidelines` bullets for both tools (the default system
+  prompt appends guidelines flat, so each bullet names its tool).
+
 ### Changed
 
 - Development dependency on `@earendil-works/pi-coding-agent` is now `^1.12.0`

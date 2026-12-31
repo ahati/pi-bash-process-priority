@@ -50,6 +50,30 @@ export interface BgTask {
 }
 
 /**
+ * Structured tool-output snapshot of one background task (pi ≥ 1.12
+ * `outputSchema`/`structuredContent`; codemode scripts receive this instead of
+ * parsing text). Deliberately excludes `pgid` (internal process-group detail)
+ * and `origin` (constant "bg_task").
+ */
+export interface TaskSummary {
+	id: string;
+	command: string;
+	status: BgTaskStatus;
+	pid: number | null;
+	exitCode: number | null;
+	signal: string | null;
+	startedAt: number;
+	endedAt: number | null;
+	logPath: string;
+	name?: string;
+	cwd?: string;
+	callerType?: "agent" | "subagent";
+	subagentName?: string;
+	bytesWritten?: number;
+	reason?: string;
+}
+
+/**
  * Structured payload attached to every `bg-task-notification` custom message
  * (§7.6). NOT sent to the model — it drives the §7.10 message renderer and
  * the session_start registry rebuild.

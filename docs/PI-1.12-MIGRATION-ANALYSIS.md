@@ -185,14 +185,15 @@ Two commits, per round-1 review:
    CHANGELOG (floor + modified-arrow behavior change), README min-pi line,
    refresh PRD "verified against" headers.
 
-**Commit (b) — fresh 1.12 feature work:**
+**Commit (b) — fresh 1.12 feature work (executed):**
 6. §7 F1 `outputSchema` + `structuredContent` on both tools (shared
    TaskSummary with pid, no origin/pgid; permissive all-optional manage
-   schema with ok?/error?; error paths at bash-override.ts:320-330, :459-462,
-   runTaskAction :99/:109/:111/:138).
+   schema with ok?/error?; registry throws caught at the tool layer so error
+   results keep structured content).
 7. §7 F2 tool-named `promptGuidelines` bullets.
-8. §7 F7 `/bg-tasks` alias (ruling: include). F6 deferred; F8 deferred
-   pending PRD-001 amendment; F9 descoped in PRD-004.
+8. §7 F7 `/bg-tasks` alias — dropped per maintainer decision (supersedes the
+   round-2 "include" ruling); stale index.ts comment fixed. F6 deferred;
+   F8 deferred pending PRD-001 amendment; F9 descoped in PRD-004.
 
 Then: `npm run check` against the 1.12.0 install (devDep bumped — not the
 stale local 1.8.0 tree), RPC smoke, (if a model key is available)
@@ -350,12 +351,13 @@ Complete task ids ("task-1", prefixes) with status labels from the registry
 for `/tasks <prefix>`. No 1.12 forcing function; human-only surface; `/tasks`
 with no arg already shows all. Follow-up, not this release.
 
-### F7. `/bg-tasks` alias — INCLUDE in commit b (round-2 ruling)
+### F7. `/bg-tasks` alias — DROPPED (user decision, supersedes round-2 ruling)
 
-The `index.ts` header comment and §docs promise "/tasks and /bg-tasks", but
-only `tasks` is registered (`index.ts:370`). Register the alias
-(`registerCommand("bg-tasks", same handler)`) — one line + one assertion;
-keeps docs truthful.
+The original review ruling was "include the alias"; the maintainer decided
+against it: `/tasks` remains the sole command entry point, matching PRD-005's
+own G8/N3 non-goals ("Remove `/bg-tasks` command alias"). Executed as: fix the
+stale `index.ts` header comment that promised the alias, no new registration,
+CHANGELOG note. `tests/e2e-rpc.mjs` already asserts `/bg-tasks` is absent.
 
 ### F8. Nice-wrap user-issued `!command` runs — DEFERRED, formally (round-2 ruling)
 
