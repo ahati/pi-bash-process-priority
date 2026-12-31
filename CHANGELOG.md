@@ -4,6 +4,12 @@
 
 ### Changed
 
+- Background-task notifications now render as **tool-style cards**: same
+  recipe as pi's tool result blocks (`Box(1, 1, bgFn)` painted with
+  `toolSuccessBg` / `toolErrorBg` / `toolPendingBg` by task status), always
+  inline at full detail — command, duration/clocks, outcome, origin, log
+  path and the last 8 log lines — no expansion step. Replaces the previous
+  collapsed 2-line notice + expandable detail view. (`src/ui/notification.ts`)
 - Background-task completion notifications are now delivered with
   `deliverAs: "steer"` (+ `triggerTurn: true`) instead of `followUp`: the
   notice lands **as the task finishes** — after the current assistant
