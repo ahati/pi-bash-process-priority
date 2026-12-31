@@ -34,6 +34,8 @@ pi install npm:pi-bash-process-priority
 
 For development: `pi --extension ./index.ts`.
 
+**Requires pi ≥ 1.12** (`@earendil-works/pi-coding-agent` 1.12.0). Older pi versions are not supported.
+
 | Environment variable | Default | Meaning |
 | --- | --- | --- |
 | `PI_BASH_NICE_LEVEL` | `10` | Nice increment applied to each command (1–19). |

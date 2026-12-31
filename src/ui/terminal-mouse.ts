@@ -1,40 +1,20 @@
 /**
- * Terminal mouse handling for SGR and legacy mouse wheel reporting.
+ * Raw mouse parsing for regular (main-screen) mode.
+ *
+ * pi 1.12: TuiMainScreen parses no mouse sequences at all (only the fullscreen
+ * TuiAltScreen does, natively), so the dock keeps its own parser for wheel
+ * events. Input arrives already split by pi-tui's StdinBuffer — one complete
+ * sequence per `handleTerminalInput` call — so single-sequence matching is
+ * enough; `parseMouseInput` still tolerates multi-sequence chunks.
+ *
+ * Mouse reporting itself is left to the TUI: in fullscreen mode TuiAltScreen
+ * enables/disables it and dispatches normalized TuiMouseEvent to the widget's
+ * handleMouse; regular mode has no mouse support (see PI-1.12-MIGRATION-ANALYSIS
+ * §7 F3). Only the dispose-side disable is written here, to release reporting
+ * the extension may have observed but never enabled itself.
  */
-
-export const ENABLE_TERMINAL_MOUSE = "\x1b[?1000h\x1b[?1002h\x1b[?1004h\x1b[?1006h";
-export const DISABLE_TERMINAL_MOUSE = "\x1b[?1006l\x1b[?1004l\x1b[?1003l\x1b[?1002l\x1b[?1000l";
 
 const SGR_MOUSE_RE = /\x1b\[<(\d+);(\d+);(\d+)([Mm])/g;
-
-/**
- * Split one stdin chunk into single SGR mouse sequences.
- *
- * pi-tui 1.4–1.6's viewport parser only accepts a chunk that is *exactly* one
- * SGR sequence (`/^\x1b\[<...$/`; still anchored in 1.6.0). A fast mouse drag
- * makes the terminal coalesce several motion reports into one read; the parser
- * then rejects the whole chunk and the moves are silently dropped, which is
- * why dragging felt unresponsive. Splitting the chunk restores one event per
- * dispatch.
- *
- * Returns `[data]` unchanged when the chunk holds fewer than two sequences.
- */
-export function splitCoalescedMouseInput(data: string): string[] {
-	const sequences = [...data.matchAll(SGR_MOUSE_RE)];
-	if (sequences.length === 0) return [data];
-	// A single sequence that already fills the chunk is the common case.
-	if (sequences.length === 1 && sequences[0][0] === data) return [data];
-	const parts: string[] = [];
-	let last = 0;
-	for (const match of sequences) {
-		const start = match.index ?? 0;
-		if (start > last) parts.push(data.slice(last, start));
-		parts.push(match[0]);
-		last = start + match[0].length;
-	}
-	if (last < data.length) parts.push(data.slice(last));
-	return parts.filter((part) => part.length > 0);
-}
 
 export interface ParsedMousePoint {
 	/** Zero-based column. */
@@ -119,20 +99,10 @@ export interface WritableTerminalHost {
 	};
 }
 
-export function enableTerminalMouse(host?: WritableTerminalHost): boolean {
-	try {
-		if (typeof host?.terminal?.write === "function") {
-			host.terminal.write(ENABLE_TERMINAL_MOUSE);
-			return true;
-		}
-	} catch {}
-	return false;
-}
-
 export function disableTerminalMouse(host?: WritableTerminalHost): void {
 	try {
 		if (typeof host?.terminal?.write === "function") {
-			host.terminal.write(DISABLE_TERMINAL_MOUSE);
+			host.terminal.write("\x1b[?1006l\x1b[?1004l\x1b[?1003l\x1b[?1002l\x1b[?1000l");
 		}
 	} catch {}
 }

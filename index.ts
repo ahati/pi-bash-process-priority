@@ -332,8 +332,10 @@ export default function (pi: ExtensionAPI) {
 			return;
 		}
 
-		// /tasks and /bg-tasks commands: expanded single-scroll page, opening at
+		// /tasks command: expanded single-scroll page, opening at
 		// 50% of the terminal and draggable up to the maximum usable height.
+		// Deliberately no /bg-tasks alias (PRD-005 G8/N3): /tasks is the sole
+		// entry point.
 		let dockControllerRef: DockController | undefined;
 		let dockRef: ReturnType<typeof installDock> | undefined;
 

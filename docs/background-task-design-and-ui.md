@@ -7,7 +7,7 @@
 | **Date** | 2026-10-31 |
 | **Owner** | pi-bash-process-priority maintainers |
 | **Depends on** | [PRD-001](PRD-001-bash-nice-override.md) (nice override — superseded by §7.1 when this feature is active), [RESEARCH.md](RESEARCH.md) |
-| **Verified against** | pi `@earendil-works/pi-coding-agent` **1.4.0** (exports confirmed by reading `dist/*.d.ts`) |
+| **Verified against** | pi `@earendil-works/pi-coding-agent` **1.12.0** (initial survey 1.4.0; re-verified 1.12.0) |
 | **Out of scope here** | Interactive `!` commands (`user_bash`), Windows `powershell` tool (PRD-002), timers/cron scheduling (§14), remote execution |
 
 > **Current implementation note:** the masked `bash` tool, `ctrl+b`/`ctrl+h` foreground adoption, `adopt` action, and renice/ionice-on-adoption path described below were removed. Current releases expose separate `background_task` / `manage_background_task` tools and keep only the task UI, registry, and spawn-time priority. This document is retained as design history.
@@ -120,7 +120,7 @@ Tool is running as a background task with task id: task-N
 - Counts include every kind of background work, shown as `3 task(s)`.
 - Timer labels use compact durations (`5m timer`, `1d 2h timer`) — reserved for N2.
 
-## 5. Verified pi 1.4 API surface
+## 5. Verified pi API surface (re-verified against 1.12.0)
 
 All of the following were confirmed by reading the shipped type declarations of `@earendil-works/pi-coding-agent` 1.4.0:
 

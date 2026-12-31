@@ -7,7 +7,7 @@
 | **Date** | 2026-11-01 |
 | **Owner** | pi-bash-process-priority maintainers |
 | **Depends on** | [PRD-003](background-task-design-and-ui.md), [PRD-004](PRD-004-rpc-task-surface.md), [PRD-006](PRD-006-standalone-bash-rendering-and-task-telemetry.md) |
-| **Verified against** | pi `@earendil-works/pi-coding-agent` **1.4.0**, `@earendil-works/pi-tui` |
+| **Verified against** | pi `@earendil-works/pi-coding-agent` **1.12.0**, `@earendil-works/pi-tui` 1.12.0 |
 | **Design principle** | **Merged Master-Detail Screen.** Opening `/tasks` or inspecting a specific task presents a single, unified master-detail interface. The upper half renders the master task list with status markers (`✓`, `●`, `✗`), duration, and ID. The lower half renders the active task's details (`Command:`, `Status:`, `Type:`, `Started:`, `Cwd:`, `Log:`) and live `Output` tail. Moving the selection (`↑`/`↓` or mouse) reactively re-binds the lower half in real time without screen transitions. |
 
 ---
@@ -122,9 +122,19 @@ following tail 0B · ↑ scroll · ↑/↓ select · PgUp/PgDn scroll log · k k
   - Collapsed mode: renders compact 1-3 running task rows with bottom border.
   - Expanded mode: renders full merged master-detail screen with header, list, details, divider, and Output tail.
   - Handles mouse wheel (scrolling list vs output based on cursor position) and click selection.
+  - **pi ≥ 1.12 status note:** mouse dispatch (wheel + click + drag grip) is
+    active in fullscreen mode — the default `tuiMode` — where pi-tui's
+    `TuiAltScreen` enables mouse reporting and dispatches normalized events to
+    the widget. Regular (main-screen) mode has no mouse reporting: the
+    historical install-time enable never executed (the TUI is only captured at
+    first render), so it was removed in 0.1.0 rather than silently relying on
+    it. Keyboard scrolling (`PgUp`/`PgDn`, arrows) remains the regular-mode
+    path; enabling regular-mode mouse would be new product work, not a fix.
 
-### 3.2 `src/dock-editor.ts`
-- Routes keyboard events:
+### 3.2 ~~`src/dock-editor.ts`~~ (removed in 0.1.0)
+
+The `CustomEditor` subclass was pre-widget scaffolding, referenced only by its
+own tests. Keyboard routing now lives solely in `handleDockInput` (`src/ui/dock.ts`):
   - `↓` on empty editor enters dock mode.
   - In expanded mode:
     - `↑`/`↓` moves selection across the master task list (exiting to editor if `↑` on top row).

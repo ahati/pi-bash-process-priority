@@ -7,7 +7,7 @@
 | **Date** | 2026-11-02 |
 | **Owner** | pi-bash-process-priority maintainers |
 | **Depends on** | [PRD-005](PRD-005-unified-dock-mouse-and-visual-status.md) (unified master-detail screen) |
-| **Verified against** | pi `@earendil-works/pi-coding-agent` **1.5.0**, `@earendil-works/pi-tui` (main-screen renderer, widget & mouse model) |
+| **Verified against** | pi `@earendil-works/pi-coding-agent` **1.12.0**, `@earendil-works/pi-tui` 1.12.0 (main-screen renderer, widget & mouse model) |
 | **Design principle** | **Constant widget geometry.** Whatever the internal arrangement, the expanded dock widget's total line count must be a pure function of `(terminalHeight, user-resized panel size)` — never of `(selection, task count, output volume)`. Two candidate arrangements are specified: **Approach A** keeps the two-panel split at fixed offsets with a user-resizable boundary; **Approach B** merges both panels into one internally scrollable subpage. |
 
 ---

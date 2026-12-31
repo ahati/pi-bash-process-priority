@@ -7,7 +7,7 @@
 | **Date** | 2026-11-01 |
 | **Owner** | pi-bash-process-priority maintainers |
 | **Depends on** | [PRD-003](background-task-design-and-ui.md), [PRD-004](PRD-004-rpc-task-surface.md) |
-| **Verified against** | pi `@earendil-works/pi-coding-agent` **1.4.0**, `@earendil-works/pi-tui` |
+| **Verified against** | pi `@earendil-works/pi-coding-agent` **1.12.0**, `@earendil-works/pi-tui` 1.12.0 |
 | **Design principle** | **Self-contained zero-dependency execution and robust log telemetry.** The extension operates without external dependencies on other UI extensions like `pi-ui-enhancement`. Memory-bounded streaming and live byte tracking ensure background tasks remain lightweight and resilient under heavy output loads. |
 
 > **Current implementation note (post-split):** the standalone built-in `bash` renderer was removed in commit `2ebbafc`. `pi-bash-process-priority` now delegates `bash` rendering to pi / `pi-ui-enhancement` and only ships renderers for its own `background_task` and `manage_background_task` tools. `src/ui/bash-intent.ts` and its prompt injection have been removed; the sections below describe the current background-task scope.

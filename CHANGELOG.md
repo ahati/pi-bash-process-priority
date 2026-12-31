@@ -1,5 +1,51 @@
 # Changelog
 
+## [0.1.0] - 2026-12-31
+
+Target pi **≥ 1.12.0**; no backward compatibility. Re-verified end to end
+against `@earendil-works/pi-coding-agent` 1.12.0 / `@earendil-works/pi-tui`
+1.12.0 (typecheck, unit tests, RPC smoke). See
+[`docs/PI-1.12-MIGRATION-ANALYSIS.md`](docs/PI-1.12-MIGRATION-ANALYSIS.md).
+
+### Changed
+
+- Development dependency on `@earendil-works/pi-coding-agent` is now `^1.12.0`
+  (peer dependency stays `"*"`, per pi's package convention). README documents
+  the pi ≥ 1.12 floor.
+- Key handling in the dock is now `matchesKey`-only: pi-tui 1.12 natively
+  parses legacy CSI/SS3, Kitty CSI-u (press/repeat/release, alternate keys)
+  and xterm `modifyOtherKeys`. **Behavior change:** modified arrows
+  (ctrl/alt/shift + arrow, e.g. `ctrl+up`) no longer navigate the dock —
+  they reach the editor when the dock is inactive and are inert while the
+  dock owns the keyboard. Plain arrows are unchanged.
+- `/tasks` is the sole command entry point; the `/bg-tasks` alias promised in
+  the header comment was never registered and is now formally dropped
+  (PRD-005 G8/N3).
+- PRD "verified against" headers refreshed to pi 1.12.0.
+
+### Removed
+
+- The pi-tui 1.4–1.6 coalesced-mouse-input workaround
+  (`installMouseInputSplitter` monkey-patch and `splitCoalescedMouseInput`):
+  pi-tui's `StdinBuffer` emits one complete sequence per input event since
+  long before 1.12, so nothing downstream needs splitting.
+- Dead pre-widget code: `DockEditor` (`src/dock-editor.ts`) and `TasksPanel`
+  (`src/ui/panel.ts`) were referenced only by their own tests and are deleted
+  with them; their behavioral coverage is preserved in
+  `tests/dock-input.test.ts` at the surviving `handleDockInput` surface.
+- The install-time `enableTerminalMouse` call: it never executed (the TUI is
+  only captured at first render), so regular-mode mouse reporting was never
+  enabled in production. Fullscreen mode (the default `tuiMode` in pi 1.12)
+  is unaffected — `TuiAltScreen` owns mouse reporting and dispatches
+  normalized events to the dock widget. The dispose-side mouse disable is now
+  skipped for fullscreen TUIs so pi's own mouse lifecycle stays paired.
+
+### Fixed
+
+- `dispose()` no longer writes the mouse-disable sequence while a fullscreen
+  (viewport) TUI is active, which would desync `TuiAltScreen`'s mouse state
+  until its next re-enable.
+
 ## [0.0.1] - 2026-11-21
 
 ### Added

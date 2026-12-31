@@ -31,7 +31,7 @@ import {
 } from "../src/ui/dock-layout.ts";
 import { formatDockStatusLine, formatHeaderLine, GRIP_CHAR } from "../src/ui/format.ts";
 import { buildDockDocument } from "../src/ui/dock-document.ts";
-import { parseMouseInput, splitCoalescedMouseInput } from "../src/ui/terminal-mouse.ts";
+import { parseMouseInput } from "../src/ui/terminal-mouse.ts";
 import { DockController, handleDockInput, installDock } from "../src/ui/dock.ts";
 import type { BgTask } from "../src/types.ts";
 
@@ -543,22 +543,23 @@ test("formatDockStatusLine: sheds optional hints on narrow terminals, keeps esc"
 
 // ─── pi-tui coalesced mouse chunks ──────────────────────────────────────────
 
-test("splitCoalescedMouseInput: splits coalesced drag reports, passes the rest through", () => {
-	const one = "\x1b[<32;10;5M";
-	assert.deepEqual(splitCoalescedMouseInput(one), [one]);
+test("parseMouseInput: coalesced chunk parity — same totals as split input", () => {
+	// pi-tui's StdinBuffer emits one complete sequence per input event; if a
+	// multi-sequence chunk ever reaches the parser anyway (defensive), the
+	// accumulated result must equal parsing the sequences one by one.
+	const chunk = "\x1b[<64;1;1M\x1b[<65;1;1M\x1b[<64;1;1M\x1b[<0;4;6m";
+	const sequences = ["\x1b[<64;1;1M", "\x1b[<65;1;1M", "\x1b[<64;1;1M", "\x1b[<0;4;6m"];
 
-	const three = "\x1b[<32;10;5M\x1b[<32;10;6M\x1b[<32;10;7M";
-	assert.deepEqual(splitCoalescedMouseInput(three), [
-		"\x1b[<32;10;5M",
-		"\x1b[<32;10;6M",
-		"\x1b[<32;10;7M",
-	]);
+	const whole = parseMouseInput(chunk);
+	const split = sequences.map((s) => parseMouseInput(s));
 
-	const mixed = "a\x1b[<32;1;2Mb";
-	assert.deepEqual(splitCoalescedMouseInput(mixed), ["a", "\x1b[<32;1;2M", "b"]);
-
-	assert.deepEqual(splitCoalescedMouseInput("hello"), ["hello"]);
-	assert.deepEqual(splitCoalescedMouseInput(""), [""]);
+	assert.equal(
+		whole.wheelDelta,
+		split.reduce((sum, r) => sum + r.wheelDelta, 0),
+	);
+	assert.ok(whole.sawMouse);
+	assert.ok(split.every((r) => r.sawMouse));
+	assert.deepEqual(whole.release, split[split.length - 1]!.release);
 });
 
 test("parseMouseInput still surfaces press/motion/release", () => {

@@ -7,7 +7,7 @@
 | **Date** | 2026-10-31 |
 | **Owner** | pi-bash-process-priority maintainers |
 | **Depends on** | [PRD-003](background-task-design-and-ui.md) (registry, bash override, ctrl+b adoption; §7.5 amended by this PRD) |
-| **Verified against** | pi `@earendil-works/pi-coding-agent` **1.4.0** (`dist/modes/rpc/rpc-mode.js`, `dist/core/agent-session.js`, `docs/rpc*.md`, `docs/json.md`) |
+| **Verified against** | pi `@earendil-works/pi-coding-agent` **1.12.0** (initial survey 1.4.0; `entry_appended` re-verified in 1.12 `docs/json.md`) |
 | **Design principle** | **One extension, one Bash implementation, one tool.** The extension masks the built-in `bash` tool; background execution is a **parameter of that tool** (`background: true`), not a second tool and not a hook. Management is a thin second tool (`bg_task`) with no run verb. The bash execution hook exists only as a priority transport (`return { operations }`). |
 | **Out of scope here** | Custom RPC methods (no extension API in pi 1.4), keypress injection, backgrounding/registry-tracking of RPC-initiated bash (L1), interactive `!` bash priority (L2, transport applies; registry tracking does not) |
 

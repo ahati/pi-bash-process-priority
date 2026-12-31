@@ -39,9 +39,7 @@ import { boundedRead, DETAIL_TAIL_BYTES, toOutputLines } from "../log-reader.ts"
 import { debugLog } from "../debug.ts";
 import {
 	disableTerminalMouse,
-	enableTerminalMouse,
 	parseMouseInput,
-	splitCoalescedMouseInput,
 	type WritableTerminalHost,
 } from "./terminal-mouse.ts";
 
@@ -448,33 +446,6 @@ interface DockWidget {
 	handleMouse?(event: TuiMouseEvent): TuiMouseEventResult | undefined;
 }
 
-/**
- * pi-tui 1.4–1.6 workaround (still present in 1.6.0): its viewport input
- * parser only accepts a chunk that is exactly one SGR mouse sequence.
- * Terminals coalesce fast drag motion into a single stdin read, so most drag
- * reports were dropped and dragging felt unresponsive. Split such chunks
- * before the parser sees them.
- *
- * Returns a restore function (or undefined when the host exposes no hook).
- */
-function installMouseInputSplitter(tui: TUI): (() => void) | undefined {
-	const host = tui as unknown as { handleTerminalInput?: (data: string) => void };
-	const original = host.handleTerminalInput;
-	if (typeof original !== "function") return undefined;
-	const wrapped = (data: string): void => {
-		const parts = splitCoalescedMouseInput(data);
-		if (parts.length === 1) {
-			original.call(host, data);
-			return;
-		}
-		for (const part of parts) original.call(host, part);
-	};
-	host.handleTerminalInput = wrapped;
-	return () => {
-		if (host.handleTerminalInput === wrapped) delete host.handleTerminalInput;
-	};
-}
-
 export function installDock(
 	ctx: ExtensionContext,
 	registry: TaskManagerApi,
@@ -486,9 +457,6 @@ export function installDock(
 	let disposed = false;
 	let capturedTui: { requestRender(): void } | undefined;
 	let widgetInstalled = false;
-	/** pi-tui input-chunk splitter (installed once per TUI instance). */
-	let splitterTui: TUI | undefined;
-	let restoreSplitter: (() => void) | undefined;
 
 	const requestRender = (): void => {
 		(capturedTui ?? options.getTui?.())?.requestRender();
@@ -567,11 +535,6 @@ export function installDock(
 
 	const factory = (tui: TUI, theme: Theme): DockWidget => {
 		capturedTui = tui;
-		if (splitterTui !== tui) {
-			restoreSplitter?.();
-			splitterTui = tui;
-			restoreSplitter = installMouseInputSplitter(tui);
-		}
 		const component: DockWidget = {
 			invalidate() {},
 			render(width: number): string[] {
@@ -811,17 +774,20 @@ export function installDock(
 	function dispose(): void {
 		disposed = true;
 		widgetInstalled = false;
-		restoreSplitter?.();
-		restoreSplitter = undefined;
-		splitterTui = undefined;
-		disableTerminalMouse((capturedTui ?? options.getTui?.()) as unknown as WritableTerminalHost);
+		// Fullscreen TuiAltScreen owns the mouse sequences (enable on enter,
+		// disable on exit/suspend); only release reporting when this extension
+		// runs against a plain (main-screen) TUI. Regular mode never enabled
+		// reporting itself — this is a bounded best-effort release.
+		const tui = (capturedTui ?? options.getTui?.()) as unknown as TUI | WritableTerminalHost | undefined;
+		if (tui && !isViewportTUI(tui as TUI)) {
+			disableTerminalMouse(tui as unknown as WritableTerminalHost);
+		}
 		stopTicker();
 		unsubscribe();
 		ctx.ui.setWidget(DOCK_WIDGET_KEY, undefined, { placement: "belowEditor" });
 	}
 
 	render();
-	enableTerminalMouse((capturedTui ?? options.getTui?.()) as unknown as WritableTerminalHost);
 
 	return {
 		dispose,
@@ -834,37 +800,33 @@ export function installDock(
 	};
 }
 
-function kittyArrow(data: string): "up" | "down" | "left" | "right" | undefined {
-	const match = new RegExp("^\\u001b(?:O([ABCD])|\\[[0-9;:]*([ABCD]))$").exec(data);
-	if (!match) return undefined;
-	const letter = match[1] ?? match[2];
-	return letter === "A" ? "up" : letter === "B" ? "down" : letter === "C" ? "right" : "left";
-}
-
-const DOWN_SEQUENCES = ["\x1b[B", "\x1bOB"];
-const UP_SEQUENCES = ["\x1b[A", "\x1bOA"];
-const LEFT_SEQUENCES = ["\x1b[D", "\x1bOD"];
+// Key matching is pi-tui's job: matchesKey covers legacy CSI/SS3 forms, Kitty
+// CSI-u (press/repeat/release, alternate keys) and xterm modifyOtherKeys in
+// pi 1.12. handleDockInput returns early on key releases (isKeyRelease), so
+// only press/repeat events reach these checks. Modified arrows (ctrl+up etc.)
+// deliberately do NOT match — the editor keeps them (behavior change vs. the
+// old kittyArrow fallback, which swallowed any modifier).
 
 function isDownKey(data: string): boolean {
-	return matchesKey(data, Key.down) || DOWN_SEQUENCES.includes(data) || kittyArrow(data) === "down";
+	return matchesKey(data, Key.down);
 }
 function isUpKey(data: string): boolean {
-	return matchesKey(data, Key.up) || UP_SEQUENCES.includes(data) || kittyArrow(data) === "up";
+	return matchesKey(data, Key.up);
 }
 function isLeftKey(data: string): boolean {
-	return matchesKey(data, Key.left) || LEFT_SEQUENCES.includes(data) || kittyArrow(data) === "left";
+	return matchesKey(data, Key.left);
 }
 function isPageUpKey(data: string): boolean {
-	return matchesKey(data, Key.pageUp) || /^\u001b\[5(;[0-9:]+)?~$/.test(data);
+	return matchesKey(data, Key.pageUp);
 }
 function isPageDownKey(data: string): boolean {
-	return matchesKey(data, Key.pageDown) || /^\u001b\[6(;[0-9:]+)?~$/.test(data);
+	return matchesKey(data, Key.pageDown);
 }
 function isHomeKey(data: string): boolean {
-	return matchesKey(data, Key.home) || /^\u001b\[(H|1~|1;[0-9:]+H)$/.test(data);
+	return matchesKey(data, Key.home);
 }
 function isEndKey(data: string): boolean {
-	return matchesKey(data, Key.end) || /^\u001b\[(F|4~|1;[0-9:]+F)$/.test(data);
+	return matchesKey(data, Key.end);
 }
 
 export interface DockInputContext {
@@ -939,7 +901,7 @@ export function handleDockInput(
 
 		// Esc on empty editor closes expanded / detail view if showing
 		if (editorText.trim() === "") {
-			const isEscape = matchesKey(data, Key.escape) || data === "\u001b" || /^\u001b\[1?27(;[0-9:]+)?u$/.test(data);
+			const isEscape = matchesKey(data, Key.escape) || data === "\u001b";
 			if (isEscape) {
 				if (controller.isDetail?.()) {
 					controller.closeDetail?.();
@@ -978,7 +940,7 @@ export function handleDockInput(
 	}
 
 	// Escape closes expanded / detail view and exits dock mode
-	const isEscape = matchesKey(data, Key.escape) || data === "\u001b" || /^\u001b\[1?27(;[0-9:]+)?u$/.test(data);
+	const isEscape = matchesKey(data, Key.escape) || data === "\u001b";
 	if (isEscape) {
 		if (controller.isExpanded?.()) {
 			controller.collapseTasks?.();
@@ -1065,7 +1027,7 @@ export function handleDockInput(
 	}
 
 	// Enter opens or refreshes detail for selected task
-	const isEnter = matchesKey(data, Key.enter) || data === "\r" || /^\u001b\[1?3(;[0-9:]+)?u$/.test(data);
+	const isEnter = matchesKey(data, Key.enter) || data === "\r";
 	if (isEnter) {
 		const task = controller.selected?.() ?? controller.getDetailTask?.();
 		if (task) {
