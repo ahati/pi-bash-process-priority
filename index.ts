@@ -30,7 +30,7 @@ import type { ExtensionAPI, ExtensionCommandContext, ExtensionContext } from "@e
 import { buildNiceCommand, resolveConfig, type NiceConfig } from "./src/nice.ts";
 import { probeIonice, probeNice, resolveBinPath } from "./src/probe.ts";
 import { resolveBgConfig, resolveLogDir } from "./src/config.ts";
-import { debugLog, debugLogError, initDebugLog } from "./src/debug.ts";
+import { debugLog, initDebugLog } from "./src/debug.ts";
 import { createTaskManager } from "./src/registry.ts";
 import {
 	createBackgroundTaskTool,
@@ -38,9 +38,9 @@ import {
 } from "./src/bash-override.ts";
 import { DockController, handleDockInput, installDock } from "./src/ui/dock.ts";
 import { resolveDockMaxHeightShare } from "./src/ui/dock-layout.ts";
-import { formatDuration } from "./src/ui/format.ts";
 import { renderBgNotification } from "./src/ui/notification.ts";
-import type { BgNotificationDetails, BgTask, TaskManagerApi } from "./src/types.ts";
+import { sendStillRunningNotification, sendTerminalNotification } from "./src/notify.ts";
+import type { BgTask, TaskManagerApi } from "./src/types.ts";
 
 /** True when the value looks like a persisted BgTask details payload. */
 function isBgTaskDetails(value: unknown): value is BgTask {
@@ -54,33 +54,6 @@ function isBgTaskDetails(value: unknown): value is BgTask {
 		typeof v.status === "string" &&
 		["running", "completed", "failed", "killed"].includes(v.status)
 	);
-}
-
-function escapeXml(value: string): string {
-	return value.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
-}
-
-/** §7.6 model-facing notification body. */
-function notificationXml(task: BgTask): string {
-	const lines = [
-		"<background-task-notification>",
-		`  <task-id>${task.id}</task-id>`,
-		`  <task-name>${escapeXml(task.name ?? task.command)}</task-name>`,
-		`  <origin>${task.origin}</origin>`,
-		`  <status>${task.status}</status>`,
-	];
-	if (task.exitCode !== null && task.exitCode !== undefined) lines.push(`  <exit-code>${task.exitCode}</exit-code>`);
-	if (task.signal) lines.push(`  <signal>${task.signal}</signal>`);
-	if (task.reason) lines.push(`  <reason>${escapeXml(task.reason)}</reason>`);
-	lines.push(`  <output-file>${escapeXml(task.logPath)}</output-file>`);
-	const detail = task.signal
-		? `signal ${task.signal}`
-		: task.exitCode !== null && task.exitCode !== undefined
-			? `exit ${task.exitCode}`
-			: task.status;
-	lines.push(`  <summary>${escapeXml(`Background task "${task.name ?? task.command}" ${task.status} (${detail})`)}</summary>`);
-	lines.push("</background-task-notification>");
-	return lines.join("\n");
 }
 
 export const SHARED_TASK_MANAGER_KEY = Symbol.for("pi-bash:shared-task-manager");
@@ -209,46 +182,14 @@ export default function (pi: ExtensionAPI) {
 				onTerminal: (task) => {
 					debugLog("onTerminal", task);
 					// The terminal bg-task-state entry is appended by onTransition;
-					// this hook only emits the follow-up notification.
-					const details: BgNotificationDetails = {
-						kind: "terminal",
-						task,
-						durationText: task.endedAt ? formatDuration(Math.max(0, task.endedAt - task.startedAt)) : undefined,
-					};
-					debugLog("sendMessage:followUp", { id: task.id, status: task.status });
-					try {
-						pi.sendMessage(
-							{
-								customType: "bg-task-notification",
-								content: notificationXml(task),
-								display: true,
-								details,
-							},
-							{ deliverAs: "followUp", triggerTurn: true },
-						);
-						debugLog("sendMessage:followUp returned", task.id);
-					} catch (error) {
-						debugLogError("sendMessage:followUp threw", error);
-					}
+					// this hook only emits the completion notification (steer:
+					// as-they-finish delivery — see src/notify.ts).
+					sendTerminalNotification(pi, task);
 				},
 				onStillRunning: (task, elapsedSeconds) => {
 					debugLog("onStillRunning", { id: task.id, elapsedSeconds });
 					appendTaskState("still-running", task);
-					const details: BgNotificationDetails = {
-						kind: "still-running",
-						task,
-						elapsedSeconds,
-						startedClock: new Date(task.startedAt).toLocaleTimeString(),
-					};
-					pi.sendMessage(
-						{
-							customType: "bg-task-notification",
-							content: `Background command is still running after ${elapsedSeconds}s: ${task.command}`,
-							display: true,
-							details,
-						},
-						{ deliverAs: "followUp", triggerTurn: false },
-					);
+					sendStillRunningNotification(pi, task, elapsedSeconds);
 				},
 			});
 

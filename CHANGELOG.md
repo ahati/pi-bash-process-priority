@@ -1,5 +1,18 @@
 # Changelog
 
+## [Unreleased]
+
+### Changed
+
+- Background-task completion notifications are now delivered with
+  `deliverAs: "steer"` (+ `triggerTurn: true`) instead of `followUp`: the
+  notice lands **as the task finishes** — after the current assistant
+  message's tool calls, before the next LLM call — instead of waiting for
+  the whole agent run to stop; idle sessions still wake immediately.
+  Still-running pings remain `followUp` + `triggerTurn: false` (never
+  hijack a turn). Notification emission extracted to `src/notify.ts`
+  (delivery contract pinned by `tests/notify.test.ts`).
+
 ## [0.1.0] - 2026-12-31
 
 Target pi **≥ 1.12.0**; no backward compatibility. Re-verified end to end
