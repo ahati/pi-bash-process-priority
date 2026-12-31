@@ -14,15 +14,19 @@
  * owns styling. We build `Box(1, 1, bgFn)` painted with the status-colored
  * tool background token — `toolSuccessBg` / `toolErrorBg` /
  * `toolPendingBg` — so notifications read like the tool cards they
- * announce. The card renders inline at full detail; `options.expanded` is
- * accepted but ignored.
+ * announce.
+ *
+ * Collapsed (default) the card is the single status header line (plus a
+ * dim `key for details` hint); expanded (the transcript's
+ * `app.tools.expand` keybinding) it shows command, duration/clocks,
+ * outcome, origin, output path and the last 8 log lines.
  */
 
 import { existsSync, readFileSync } from "node:fs";
 import type { Theme, ThemeColor } from "@earendil-works/pi-coding-agent";
 import type { Component } from "@earendil-works/pi-tui";
 import { Box, Text } from "@earendil-works/pi-tui";
-import type { BgNotificationDetails, BgTask, BgTaskStatus } from "../types.ts";
+import type { BgNotificationDetails, BgTaskStatus } from "../types.ts";
 import {
 	formatClock,
 	formatDuration,
@@ -40,6 +44,7 @@ interface ParsedNotice {
 	exitCode?: number;
 	signal?: string;
 	reason?: string;
+	outputFile?: string;
 }
 
 /** Minimal extractor for our own §7.6 XML — tolerant of missing fields. */
@@ -60,6 +65,7 @@ export function parseNotificationXml(content: string): ParsedNotice | undefined 
 		exitCode: exitCodeRaw !== undefined && exitCodeRaw !== "" ? Number(exitCodeRaw) : undefined,
 		signal: tag("signal"),
 		reason: tag("reason"),
+		outputFile: tag("output-file"),
 	};
 }
 
@@ -70,11 +76,11 @@ function bgTokenForStatus(status: BgTaskStatus): "toolSuccessBg" | "toolErrorBg"
 	return "toolSuccessBg";
 }
 
-/** Best-effort last non-empty log lines (tool-result style output tail). */
-function logTailLines(task: BgTask, maxLines: number): string[] {
+/** Best-effort last non-empty lines of a log file (tool-result style output tail). */
+function logTailLines(logPath: string | undefined, maxLines: number): string[] {
 	try {
-		if (!task.logPath || !existsSync(task.logPath)) return [];
-		const raw = readFileSync(task.logPath, "utf8");
+		if (!logPath || !existsSync(logPath)) return [];
+		const raw = readFileSync(logPath, "utf8");
 		return raw
 			.trimEnd()
 			.split("\n")
@@ -86,7 +92,12 @@ function logTailLines(task: BgTask, maxLines: number): string[] {
 }
 
 /** Full-detail card lines for a terminal notification (width-free; Text wraps). */
-function terminalCardLines(details: BgNotificationDetails, theme: Theme): string[] {
+function terminalCardLines(
+	details: BgNotificationDetails,
+	theme: Theme,
+	expanded: boolean,
+	expandKey: string | undefined,
+): string[] {
 	const task = details.task;
 
 	const isSuccess = task.status === "completed";
@@ -117,8 +128,15 @@ function terminalCardLines(details: BgNotificationDetails, theme: Theme): string
 	const muted = (text: string) => theme.fg("muted", text);
 	const dim = (text: string) => theme.fg("dim", text);
 
+	const header = `${icon} ${headerTitle} ${status} — ${id}`;
+
+	// Collapsed: the status header is enough — details live behind ctrl+o.
+	if (!expanded) {
+		return [expandKey ? `${header}  ${dim(`· ${expandKey} for details`)}` : header];
+	}
+
 	const lines = [
-		`${icon} ${headerTitle} ${status} — ${id}`,
+		header,
 		`  ${label("Command: ")}${prompt} ${cmd}`,
 		`  ${label("Ran:      ")}${muted(`${duration} · started ${startedClock} · ended ${endedClock}`)}`,
 		`  ${label("Outcome:  ")}${muted(outcome)}`,
@@ -126,7 +144,7 @@ function terminalCardLines(details: BgNotificationDetails, theme: Theme): string
 		`  ${label("Output:   ")}${dim(task.logPath)}`,
 	];
 
-	const tailLines = logTailLines(task, 8);
+	const tailLines = logTailLines(task.logPath, 8);
 	if (tailLines.length > 0) {
 		const rule = theme.fg("dim", RULE_CHAR.repeat(40));
 		lines.push(`  ${rule}`);
@@ -151,7 +169,12 @@ function stillRunningLines(details: BgNotificationDetails, theme: Theme): string
 }
 
 /** Card lines from §7.6 XML when the structured details payload was lost. */
-function fallbackCardLines(parsed: ParsedNotice, theme: Theme): string[] {
+function fallbackCardLines(
+	parsed: ParsedNotice,
+	theme: Theme,
+	expanded: boolean,
+	expandKey: string | undefined,
+): string[] {
 	const isSuccess = parsed.status === "completed";
 	const isError = parsed.status === "failed";
 	const glyph = statusGlyph(parsed.status);
@@ -172,12 +195,25 @@ function fallbackCardLines(parsed: ParsedNotice, theme: Theme): string[] {
 	if (parsed.signal) metaParts.push(parsed.signal);
 	if (parsed.reason) metaParts.push(parsed.reason);
 
+	const header = `${icon} ${headerTitle} ${status} — ${id}`;
+
+	// Collapsed: header only — details live behind ctrl+o (§ terminal path).
+	if (!expanded) {
+		return [expandKey ? `${header}  ${theme.fg("dim", `· ${expandKey} for details`)}` : header];
+	}
+
 	const lines = [
-		`${icon} ${headerTitle} ${status} — ${id}`,
+		header,
 		`  ${label("Command: ")}${prompt} ${cmd}`,
 	];
 	if (metaParts.length > 0) {
 		lines.push(`  ${label("Outcome:  ")}${muted(metaParts.join(" · "))}`);
+	}
+	if (parsed.outputFile) {
+		lines.push(`  ${label("Output:   ")}${muted(parsed.outputFile)}`);
+		for (const line of logTailLines(parsed.outputFile, 8)) {
+			lines.push(`  ${theme.fg("toolOutput", singleLine(line))}`);
+		}
 	}
 	return lines;
 }
@@ -189,10 +225,11 @@ function fallbackCardLines(parsed: ParsedNotice, theme: Theme): string[] {
 export function notificationComponent(
 	details: BgNotificationDetails | undefined,
 	content: string,
-	options: { expanded: boolean },
+	options: { expanded: boolean; keyText?: (keybinding: "app.tools.expand") => string },
 	theme: Theme,
 ): Component {
-	void options.expanded;
+	const expanded = options.expanded === true;
+	const expandKey = options.keyText?.("app.tools.expand");
 
 	let lines: string[];
 	let bgToken: "toolSuccessBg" | "toolErrorBg" | "toolPendingBg";
@@ -204,7 +241,7 @@ export function notificationComponent(
 		lines =
 			details.kind === "still-running"
 				? stillRunningLines(details, theme)
-				: terminalCardLines(details, theme);
+				: terminalCardLines(details, theme, expanded, expandKey);
 	} else {
 		const parsed = parseNotificationXml(content) ?? {
 			taskId: "task-?",
@@ -212,7 +249,7 @@ export function notificationComponent(
 			status: "completed" as BgTaskStatus,
 		};
 		bgToken = bgTokenForStatus(parsed.status);
-		lines = fallbackCardLines(parsed, theme);
+		lines = fallbackCardLines(parsed, theme, expanded, expandKey);
 	}
 
 	const box = new Box(1, 1, (text) => theme.bg(bgToken, text));
@@ -223,7 +260,7 @@ export function notificationComponent(
 /** The MessageRenderer for "bg-task-notification" custom messages. */
 export function renderBgNotification(
 	message: { content?: unknown; details?: unknown },
-	options: { expanded: boolean },
+	options: { expanded: boolean; keyText?: (keybinding: "app.tools.expand") => string },
 	theme: Theme,
 ): Component | undefined {
 	const content = typeof message.content === "string" ? message.content : "";
